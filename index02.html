@@ -93,6 +93,8 @@
         <p class="auth-sub">نظام إدارة المخزون والفواتير</p>
         <h2 class="auth-title" id="auth-title">🔐 تسجيل الدخول</h2>
         <input type="text" id="auth-name" placeholder="اسم المحل / المستخدم" autocomplete="organization" style="display:none;">
+        <input type="text" id="auth-phone" placeholder="رقم التلفون" inputmode="tel" autocomplete="tel" dir="ltr" style="display:none;">
+        <input type="text" id="auth-site" placeholder="موقع المحل (اختياري)" autocomplete="url" dir="ltr" style="display:none;">
         <input type="email" id="auth-email" placeholder="البريد الإلكتروني" autocomplete="email" dir="ltr">
         <input type="password" id="auth-pass" placeholder="كلمة المرور" autocomplete="current-password" dir="ltr">
         <label class="auth-remember"><input type="checkbox" id="auth-remember" checked> تذكرني</label>
@@ -107,6 +109,7 @@
         <h1 id="shop-title">🛒 الجنرال</h1>
         <p>مواد البناء والكهرباء | إدارة المخزون والفواتير والإحصائيات</p>
     </div>
+    <div style="margin-bottom:12px;"><button type="button" onclick="editShopContact()" style="background:#0d6efd;color:#fff;font-size:0.85rem;">✏️ بيانات الفاتورة (التلفون والموقع)</button></div>
     <div class="tabs">
         <button class="tab-btn active" data-tab="store">🏪 المتجر</button>
         <button class="tab-btn" data-tab="cart">🛒 سلة البيع <span id="cart-count" class="cart-badge">0</span></button>
@@ -287,7 +290,7 @@
     const PENDING_MSG = "⏳ حسابك قيد الانتظار والإنشاء، يرجى التواصل مع الإدارة للتفعيل";
 
     let isSaving = false; // متغير لحل مشكلة التزامن السحابي
-    let currentUser = null, currentUserData = null, IS_MASTER = false, SHOP_NAME = 'EASY';
+    let currentUser = null, currentUserData = null, IS_MASTER = false, SHOP_NAME = 'EASY', SHOP_PHONE = '', SHOP_SITE = '';
     let isRegisterMode = false, registering = false, appStarted = false, usersCache = {};
 
     function esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
@@ -320,6 +323,8 @@
         document.getElementById('auth-title').innerText = isRegisterMode ? '📝 إنشاء حساب جديد' : '🔐 تسجيل الدخول';
         document.getElementById('auth-submit-btn').innerText = isRegisterMode ? 'إنشاء الحساب' : 'دخول';
         document.getElementById('auth-name').style.display = isRegisterMode ? 'block' : 'none';
+        document.getElementById('auth-phone').style.display = isRegisterMode ? 'block' : 'none';
+        document.getElementById('auth-site').style.display = isRegisterMode ? 'block' : 'none';
         document.getElementById('auth-pass').setAttribute('autocomplete', isRegisterMode ? 'new-password' : 'current-password');
         document.getElementById('auth-toggle-btn').innerText = isRegisterMode ? 'لديك حساب؟ تسجيل الدخول' : 'ليس لديك حساب؟ إنشاء حساب جديد';
         setAuthMsg('');
@@ -329,10 +334,13 @@
         const email = document.getElementById('auth-email').value.trim();
         const pass = document.getElementById('auth-pass').value;
         const name = document.getElementById('auth-name').value.trim();
+        const phone = document.getElementById('auth-phone').value.trim();
+        const site = document.getElementById('auth-site').value.trim();
         const remember = document.getElementById('auth-remember').checked;
         const btn = document.getElementById('auth-submit-btn');
         if (!email || !pass) return setAuthMsg('❌ أدخل البريد وكلمة المرور', '#ff6b6b');
         if (isRegisterMode && !name) return setAuthMsg('❌ أدخل اسم المحل / المستخدم', '#ff6b6b');
+        if (isRegisterMode && !phone) return setAuthMsg('❌ أدخل رقم التلفون', '#ff6b6b');
         btn.disabled = true;
         setAuthMsg(isRegisterMode ? '⏳ جاري إنشاء الحساب...' : '⏳ جاري تسجيل الدخول...');
         try {
@@ -343,7 +351,7 @@
                 const res = await auth.createUserWithEmailAndPassword(email, pass);
                 const master = isMasterEmail(email);
                 await database.ref('users/' + res.user.uid).set({
-                    email: email.toLowerCase(), name, isApproved: master, createdAt: Date.now()
+                    email: email.toLowerCase(), name, phone, website: site, isApproved: master, createdAt: Date.now()
                 });
                 registering = false;
                 if (master) { await startSession(res.user); return; }
@@ -381,6 +389,7 @@
             }
             currentUser = user; currentUserData = data; IS_MASTER = master;
             SHOP_NAME = data.name || 'EASY';
+            SHOP_PHONE = data.phone || ''; SHOP_SITE = data.website || '';
             dbRef = database.ref('stores/' + user.uid + '/shopData'); // عزل كامل لبيانات كل مستخدم
 
             document.getElementById('auth-overlay').style.display = 'none';
@@ -420,7 +429,7 @@
         auth.signOut().then(() => location.reload());
     }
 
-    ['auth-email', 'auth-pass', 'auth-name'].forEach(id => {
+    ['auth-email', 'auth-pass', 'auth-name', 'auth-phone', 'auth-site'].forEach(id => {
         document.getElementById(id).addEventListener('keydown', e => { if (e.key === 'Enter') submitAuth(); });
     });
 
@@ -845,6 +854,16 @@
         document.querySelectorAll('#invoiceFilterBar .inv-filter-btn').forEach(b => b.classList.toggle('active', b.getAttribute('data-filter') === type));
         renderAllInvoices();
     }
+    function editShopContact() {
+        if (!currentUser) return;
+        const phone = prompt('📞 رقم التلفون (يظهر أسفل الفاتورة):', SHOP_PHONE);
+        if (phone === null) return;
+        const site = prompt('🌐 موقع المحل (اختياري):', SHOP_SITE);
+        if (site === null) return;
+        database.ref('users/' + currentUser.uid).update({ phone: phone.trim(), website: site.trim() })
+            .then(() => { SHOP_PHONE = phone.trim(); SHOP_SITE = site.trim(); alert('✅ تم الحفظ'); })
+            .catch(err => alert('❌ ' + authErrorText(err)));
+    }
     function printInvoice(invoiceId) {
         const invoice = allInvoices.find(inv => inv.id === invoiceId); if (!invoice) return;
         const printArea = document.getElementById('printArea');
@@ -858,7 +877,7 @@
         if (invoice.type === 'sale' && invoice.saleType === 'credit') {
             creditInfoHtml = `<div class="print-invoice-info" style="border-top:1px dashed #999;padding-top:5px;"><div><strong>نوع البيع:</strong> آجل (دين)</div><div><strong>مدفوع:</strong> ${(invoice.paidAmount || 0).toLocaleString()}</div><div><strong>المتبقي:</strong> ${getInvoiceRemainingDebt(invoice).toLocaleString()}</div></div>`;
         }
-        printArea.innerHTML = `<div id="printContent"><div class="print-header"><h1>${esc(SHOP_NAME)}</h1>${IS_MASTER ? '<p>السودان - الخرطوم</p><p>📞 0990002030</p>' : ''}<p style="color:${typeColor};margin-top:5px;"><strong>${typeLabel}</strong></p></div><div class="print-invoice-info"><div><strong>#</strong> ${invoice.id}</div><div><strong>التاريخ:</strong> ${invoice.date}</div><div><strong>${invoice.type === 'purchase' ? 'المورد' : 'الزبون'}:</strong> ${invoice.customerOrSupplier}</div></div>${creditInfoHtml}<table class="print-table"><thead><tr><th>المنتج</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th></tr></thead><tbody>${itemsHtml}${(invoice.type !== 'purchase') ? `<tr class="total-row"><td colspan="3" style="text-align:left;"><strong>المجموع</strong></td><td><strong>${total.toLocaleString()} ج.س</strong></td></tr>` : ''}</tbody></table><div class="print-footer"><p>شكراً لتعاملكم معنا</p><div class="print-stamp">📍 ${esc(SHOP_NAME)}<span>ختم المحل</span></div></div></div>`;
+        printArea.innerHTML = `<div id="printContent"><div class="print-header"><h1>${esc(SHOP_NAME)}</h1>${IS_MASTER ? '<p>السودان - الخرطوم</p>' + (SHOP_PHONE ? '' : '<p>📞 0990002030</p>') : ''}<p style="color:${typeColor};margin-top:5px;"><strong>${typeLabel}</strong></p></div><div class="print-invoice-info"><div><strong>#</strong> ${invoice.id}</div><div><strong>التاريخ:</strong> ${invoice.date}</div><div><strong>${invoice.type === 'purchase' ? 'المورد' : 'الزبون'}:</strong> ${invoice.customerOrSupplier}</div></div>${creditInfoHtml}<table class="print-table"><thead><tr><th>المنتج</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th></tr></thead><tbody>${itemsHtml}${(invoice.type !== 'purchase') ? `<tr class="total-row"><td colspan="3" style="text-align:left;"><strong>المجموع</strong></td><td><strong>${total.toLocaleString()} ج.س</strong></td></tr>` : ''}</tbody></table><div class="print-footer"><p>شكراً لتعاملكم معنا</p>${SHOP_PHONE ? `<p dir="ltr">📞 ${esc(SHOP_PHONE)}</p>` : ''}${SHOP_SITE ? `<p dir="ltr">🌐 ${esc(SHOP_SITE)}</p>` : ''}<div class="print-stamp">📍 ${esc(SHOP_NAME)}<span>ختم المحل</span></div></div></div>`;
         printArea.style.display = 'block';
         setTimeout(() => { window.print(); setTimeout(() => { printArea.style.display = 'none'; }, 1000); }, 300);
     }
