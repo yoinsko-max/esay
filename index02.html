@@ -351,8 +351,10 @@
                 const res = await auth.createUserWithEmailAndPassword(email, pass);
                 const master = isMasterEmail(email);
                 await database.ref('users/' + res.user.uid).set({
-                    email: email.toLowerCase(), name, phone, website: site, isApproved: master, createdAt: Date.now()
+                    email: email.toLowerCase(), name, isApproved: master, createdAt: Date.now()
                 });
+                // التلفون والموقع يُحفظان داخل بيانات المحل نفسه (مسموح بالكتابة فيها) ولا يوقفان التسجيل لو فشلا
+                try { await database.ref('stores/' + res.user.uid + '/shopData/shopContact').set({ phone: phone, website: site }); } catch (e) { console.warn('contact not saved', e); }
                 registering = false;
                 if (master) { await startSession(res.user); return; }
                 await auth.signOut();
@@ -518,6 +520,7 @@
                         });
                     }
                     allInvoices = data.allInvoices || [];
+                    if (data.shopContact) { SHOP_PHONE = data.shopContact.phone || ''; SHOP_SITE = data.shopContact.website || ''; }
                 } else {
                     IRON_DATA = {}; KG_CATEGORIES = [];
                 }
@@ -556,7 +559,8 @@
             kgCategories: KG_CATEGORIES,
             stockArray: stockArray,
             pricesArray: pricesArray,
-            allInvoices: allInvoices
+            allInvoices: allInvoices,
+            shopContact: { phone: SHOP_PHONE || '', website: SHOP_SITE || '' }
         };
 
         isSaving = true; // إغلاق استماع التحديث السحابي مؤقتاً
@@ -860,9 +864,8 @@
         if (phone === null) return;
         const site = prompt('🌐 موقع المحل (اختياري):', SHOP_SITE);
         if (site === null) return;
-        database.ref('users/' + currentUser.uid).update({ phone: phone.trim(), website: site.trim() })
-            .then(() => { SHOP_PHONE = phone.trim(); SHOP_SITE = site.trim(); alert('✅ تم الحفظ'); })
-            .catch(err => alert('❌ ' + authErrorText(err)));
+        SHOP_PHONE = phone.trim(); SHOP_SITE = site.trim();
+        saveData(false); // يُحفظ مع بيانات المحل
     }
     function printInvoice(invoiceId) {
         const invoice = allInvoices.find(inv => inv.id === invoiceId); if (!invoice) return;
