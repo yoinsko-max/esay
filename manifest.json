@@ -1,0 +1,20 @@
+{
+  "name": "EASY - نظام إدارة المخزون والفواتير",
+  "short_name": "EASY",
+  "description": "نظام إدارة المخزون والفواتير",
+  "id": "/esay/index02.html",
+  "start_url": "/esay/index02.html",
+  "scope": "/esay/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "dir": "rtl",
+  "lang": "ar",
+  "background_color": "#0d0d0d",
+  "theme_color": "#0d0d0d",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
