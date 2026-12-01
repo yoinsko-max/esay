@@ -899,10 +899,43 @@
         btDevice.addEventListener('gattserverdisconnected', () => { btChar = null; });
         return await btFindChar(btDevice);
     }
+    // ---- USB (OTG) ----
+    function getPrintMode() { return localStorage.getItem('printMode') || (navigator.usb ? 'usb' : 'bt'); }
+    async function usbGetDevice() {
+        if (!navigator.usb) throw new Error('المتصفح لا يدعم USB');
+        const saved = localStorage.getItem('usbPrinter');
+        const devs = await navigator.usb.getDevices();
+        let dev = devs.find(d => saved && (d.vendorId + ':' + d.productId) === saved) || devs[0];
+        if (!dev) dev = await navigator.usb.requestDevice({ filters: [] });
+        localStorage.setItem('usbPrinter', dev.vendorId + ':' + dev.productId);
+        return dev;
+    }
+    async function usbSend(dev, bytes) {
+        if (!dev.opened) await dev.open();
+        if (dev.configuration === null) await dev.selectConfiguration(1);
+        let ifaceNum = null, epNum = null, alt = 0;
+        for (const i of dev.configuration.interfaces) for (const a of i.alternates) {
+            const ep = a.endpoints.find(e => e.direction === 'out' && e.type === 'bulk');
+            if (ep && (ifaceNum === null || a.interfaceClass === 7)) { ifaceNum = i.interfaceNumber; epNum = ep.endpointNumber; alt = a.alternateSetting; }
+        }
+        if (ifaceNum === null) throw new Error('الجهاز الموصل ليس طابعة (لا يوجد منفذ طباعة)');
+        await dev.claimInterface(ifaceNum);
+        try {
+            if (alt) await dev.selectAlternateInterface(ifaceNum, alt);
+            const size = 4096;
+            for (let i = 0; i < bytes.length; i += size) await dev.transferOut(epNum, bytes.slice(i, i + size));
+        } finally {
+            try { await dev.releaseInterface(ifaceNum); } catch (e) {}
+            try { await dev.close(); } catch (e) {}
+        }
+    }
     function setupPrinter() {
+        const m = prompt('طريقة التوصيل؟\nاكتب 1 = كابل USB (OTG)\nاكتب 2 = بلوتوث', getPrintMode() === 'usb' ? '1' : '2');
+        if (m === '1') localStorage.setItem('printMode', 'usb'); else if (m === '2') localStorage.setItem('printMode', 'bt'); else return;
         const v = prompt('عرض ورق الطابعة؟ اكتب 58 أو 80', localStorage.getItem('paperW') || '58');
         if (v === '58' || v === '80') localStorage.setItem('paperW', v);
-        btConnect(true).then(() => alert('✅ تم توصيل الطابعة')).catch(e => alert('تعذر التوصيل: ' + e.message));
+        const t = getPrintMode() === 'usb' ? usbGetDevice() : btConnect(true);
+        t.then(() => alert('✅ تم توصيل الطابعة')).catch(e => alert('تعذر التوصيل: ' + e.message + '\nتأكد أن الطابعة موصلة ومشغلة'));
     }
     function btRenderInvoice(invoice) {
         const W = getPaperW(), pad = 6, big = W > 400 ? 30 : 26, norm = W > 400 ? 24 : 21;
@@ -970,18 +1003,24 @@
     }
     async function printInvoice(invoiceId) {
         const invoice = allInvoices.find(inv => inv.id === invoiceId); if (!invoice) return;
-        if (!navigator.bluetooth) { printInvoiceBrowser(invoiceId); return; }
+        const mode = getPrintMode();
+        if ((mode === 'usb' && !navigator.usb) || (mode === 'bt' && !navigator.bluetooth)) { printInvoiceBrowser(invoiceId); return; }
         try {
-            const ch = await btConnect(false); // يجب أن يكون أول سطر بعد الضغط
-            const bytes = [0x1B, 0x40, ...btRaster(btRenderInvoice(invoice)), 0x1B, 0x64, 0x04, 0x1D, 0x56, 0x42, 0x00];
-            await btSend(ch, new Uint8Array(bytes));
+            if (mode === 'usb') {
+                const dev = await usbGetDevice(); // أول سطر بعد الضغط
+                const bytes = [0x1B, 0x40, ...btRaster(btRenderInvoice(invoice)), 0x1B, 0x64, 0x04, 0x1D, 0x56, 0x42, 0x00];
+                await usbSend(dev, new Uint8Array(bytes));
+            } else {
+                const ch = await btConnect(false);
+                const bytes = [0x1B, 0x40, ...btRaster(btRenderInvoice(invoice)), 0x1B, 0x64, 0x04, 0x1D, 0x56, 0x42, 0x00];
+                await btSend(ch, new Uint8Array(bytes));
+            }
         } catch (err) {
             console.error(err);
-            if (err && err.name === 'NotFoundError') return; // المستخدم ألغى اختيار الطابعة
-            if (confirm('تعذرت الطباعة بالبلوتوث: ' + err.message + '\nهل تريد الطباعة العادية؟')) printInvoiceBrowser(invoiceId);
+            if (err && err.name === 'NotFoundError') { if (mode === 'usb') alert('لم يتم العثور على طابعة. وصّلها بكابل OTG وشغّلها ثم حاول مرة أخرى'); return; }
+            if (confirm('تعذرت الطباعة: ' + err.message + '\nهل تريد الطباعة العادية؟')) printInvoiceBrowser(invoiceId);
         }
     }
-
     function printInvoiceBrowser(invoiceId) {
         const invoice = allInvoices.find(inv => inv.id === invoiceId); if (!invoice) return;
         const printArea = document.getElementById('printArea');
