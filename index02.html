@@ -116,7 +116,7 @@
         <h1 id="shop-title">🛒 الجنرال</h1>
         <p>مواد البناء والكهرباء | إدارة المخزون والفواتير والإحصائيات</p>
     </div>
-    <div style="margin-bottom:12px;"><button type="button" onclick="editShopContact()" style="background:#0d6efd;color:#fff;font-size:0.85rem;">✏️ بيانات الفاتورة (التلفون والموقع)</button></div>
+    <div style="margin-bottom:12px;"><button type="button" onclick="editShopContact()" style="background:#0d6efd;color:#fff;font-size:0.85rem;">✏️ بيانات الفاتورة (التلفون والموقع)</button> <button type="button" onclick="setupPrinter()" style="background:#198754;color:#fff;font-size:0.85rem;">🖨️ إعداد الطابعة</button></div>
     <div class="tabs">
         <button class="tab-btn active" data-tab="store">🏪 المتجر</button>
         <button class="tab-btn" data-tab="cart">🛒 سلة البيع <span id="cart-count" class="cart-badge">0</span></button>
@@ -874,7 +874,115 @@
         SHOP_PHONE = phone.trim(); SHOP_SITE = site.trim();
         saveData(false); // يُحفظ مع بيانات المحل
     }
-    function printInvoice(invoiceId) {
+    // ================= الطباعة الصامتة عبر البلوتوث (ESC/POS صورة) =================
+    let btDevice = null, btChar = null;
+    const BT_SERVICES = [
+        '000018f0-0000-1000-8000-00805f9b34fb','0000ffe0-0000-1000-8000-00805f9b34fb',
+        '0000fff0-0000-1000-8000-00805f9b34fb','0000ff00-0000-1000-8000-00805f9b34fb',
+        '49535343-fe7d-4ae5-8fa9-9fafd205e455','e7810a71-73ae-499d-8c15-faa9aef0c3f2'
+    ];
+    function getPaperW() { return localStorage.getItem('paperW') === '80' ? 576 : 384; }
+    async function btFindChar(dev) {
+        const server = await dev.gatt.connect();
+        const services = await server.getPrimaryServices();
+        for (const s of services) {
+            const chars = await s.getCharacteristics();
+            for (const c of chars) { if (c.properties.writeWithoutResponse || c.properties.write) { btChar = c; return c; } }
+        }
+        throw new Error('لم يتم العثور على منفذ كتابة في الطابعة');
+    }
+    async function btConnect(forcePick) {
+        if (!navigator.bluetooth) throw new Error('المتصفح لا يدعم البلوتوث');
+        if (!forcePick && btChar && btDevice && btDevice.gatt.connected) return btChar;
+        if (!forcePick && btDevice) { try { return await btFindChar(btDevice); } catch (e) { /* نختار من جديد */ } }
+        btDevice = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: BT_SERVICES });
+        btDevice.addEventListener('gattserverdisconnected', () => { btChar = null; });
+        return await btFindChar(btDevice);
+    }
+    function setupPrinter() {
+        const v = prompt('عرض ورق الطابعة؟ اكتب 58 أو 80', localStorage.getItem('paperW') || '58');
+        if (v === '58' || v === '80') localStorage.setItem('paperW', v);
+        btConnect(true).then(() => alert('✅ تم توصيل الطابعة')).catch(e => alert('تعذر التوصيل: ' + e.message));
+    }
+    function btRenderInvoice(invoice) {
+        const W = getPaperW(), pad = 6, big = W > 400 ? 30 : 26, norm = W > 400 ? 24 : 21;
+        const c = document.createElement('canvas'); c.width = W; c.height = 8000;
+        const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, W, 8000); x.fillStyle = '#000';
+        x.direction = 'rtl'; let y = 6;
+        const font = (b, s) => { x.font = (b ? 'bold ' : '') + s + 'px Tahoma, Arial, sans-serif'; };
+        const center = (t, b, s) => { font(b, s); x.textAlign = 'center'; y += s; x.fillText(t, W / 2, y); y += 8; };
+        const wrap = (t, s, b, maxW) => { font(b, s); const words = String(t).split(' '); const lines = []; let cur = '';
+            for (const w of words) { const test = cur ? cur + ' ' + w : w; if (x.measureText(test).width > maxW && cur) { lines.push(cur); cur = w; } else cur = test; }
+            if (cur) lines.push(cur); return lines; };
+        const right = (t, b, s) => { wrap(t, s, b, W - pad * 2).forEach(l => { font(b, s); x.textAlign = 'right'; y += s; x.fillText(l, W - pad, y); y += 6; }); };
+        const both = (r, l, b, s) => { font(b, s); y += s; x.textAlign = 'right'; x.fillText(r, W - pad, y); x.textAlign = 'left'; x.fillText(l, pad, y); y += 6; };
+        const sep = () => { y += 4; x.fillRect(0, y, W, 2); y += 8; };
+
+        let total = 0; const isBuy = invoice.type === 'purchase';
+        const typeLabel = invoice.type === 'sale' ? 'فاتورة بيع' : (invoice.type === 'return' ? 'فاتورة إرجاع' : 'فاتورة شراء');
+        center(SHOP_NAME, true, big);
+        if (IS_MASTER && !SHOP_PHONE) center('السودان - الخرطوم', false, norm);
+        center(typeLabel, true, norm); sep();
+        right('رقم: ' + invoice.id, false, norm);
+        right('التاريخ: ' + invoice.date, false, norm);
+        right((isBuy ? 'المورد: ' : 'الزبون: ') + (invoice.customerOrSupplier || ''), false, norm);
+        sep();
+        invoice.items.forEach(item => {
+            if (isBuy) { right(item.name, true, norm); both('الكمية', Number(item.quantity).toFixed(2), false, norm); }
+            else { const sub = item.price * item.qty; total += sub; right(item.name, true, norm); both(item.qty + ' × ' + item.price.toLocaleString(), sub.toLocaleString(), false, norm); }
+            y += 4;
+        });
+        sep();
+        if (!isBuy) both('المجموع', total.toLocaleString() + ' ج.س', true, big - 2);
+        else total = invoice.total || 0;
+        if (invoice.type === 'sale' && invoice.saleType === 'credit') {
+            both('نوع البيع', 'آجل', false, norm);
+            both('مدفوع', (invoice.paidAmount || 0).toLocaleString(), false, norm);
+            both('المتبقي', getInvoiceRemainingDebt(invoice).toLocaleString(), true, norm);
+        }
+        sep();
+        center('شكراً لتعاملكم معنا', true, norm);
+        if (SHOP_PHONE) center(SHOP_PHONE, false, norm);
+        if (SHOP_SITE) center(SHOP_SITE, false, norm - 3);
+        y += 6;
+        return x.getImageData(0, 0, W, Math.ceil(y));
+    }
+    function btRaster(img) {
+        const W = img.width, H = img.height, d = img.data, wb = W / 8, STRIP = 100, out = [];
+        for (let y0 = 0; y0 < H; y0 += STRIP) {
+            const h = Math.min(STRIP, H - y0);
+            out.push(0x1D, 0x76, 0x30, 0x00, wb & 255, wb >> 8, h & 255, h >> 8);
+            for (let r = 0; r < h; r++) for (let b = 0; b < wb; b++) {
+                let v = 0;
+                for (let k = 0; k < 8; k++) { const p = ((y0 + r) * W + b * 8 + k) * 4; if (0.299 * d[p] + 0.587 * d[p + 1] + 0.114 * d[p + 2] < 140) v |= (0x80 >> k); }
+                out.push(v);
+            }
+        }
+        return out;
+    }
+    async function btSend(ch, bytes) {
+        const size = 100;
+        for (let i = 0; i < bytes.length; i += size) {
+            const chunk = bytes.slice(i, i + size);
+            if (ch.properties.writeWithoutResponse) await ch.writeValueWithoutResponse(chunk); else await ch.writeValue(chunk);
+            await new Promise(r => setTimeout(r, 20));
+        }
+    }
+    async function printInvoice(invoiceId) {
+        const invoice = allInvoices.find(inv => inv.id === invoiceId); if (!invoice) return;
+        if (!navigator.bluetooth) { printInvoiceBrowser(invoiceId); return; }
+        try {
+            const ch = await btConnect(false); // يجب أن يكون أول سطر بعد الضغط
+            const bytes = [0x1B, 0x40, ...btRaster(btRenderInvoice(invoice)), 0x1B, 0x64, 0x04, 0x1D, 0x56, 0x42, 0x00];
+            await btSend(ch, new Uint8Array(bytes));
+        } catch (err) {
+            console.error(err);
+            if (err && err.name === 'NotFoundError') return; // المستخدم ألغى اختيار الطابعة
+            if (confirm('تعذرت الطباعة بالبلوتوث: ' + err.message + '\nهل تريد الطباعة العادية؟')) printInvoiceBrowser(invoiceId);
+        }
+    }
+
+    function printInvoiceBrowser(invoiceId) {
         const invoice = allInvoices.find(inv => inv.id === invoiceId); if (!invoice) return;
         const printArea = document.getElementById('printArea');
         let itemsHtml = '', total = 0;
